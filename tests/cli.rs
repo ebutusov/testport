@@ -9,7 +9,7 @@
 //! real services or with each other when cargo runs them in parallel.
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, UdpSocket};
+use std::net::TcpListener;
 use std::process::{Command, Output, Stdio};
 use std::thread;
 
@@ -77,31 +77,9 @@ fn tcp_server() -> u16 {
     port
 }
 
-/// A UDP server that answers every datagram with "ECHO <datagram>".
-fn udp_echo_server() -> u16 {
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let port = socket.local_addr().unwrap().port();
-    thread::spawn(move || {
-        let mut buf = [0u8; 2048];
-        while let Ok((n, peer)) = socket.recv_from(&mut buf) {
-            let reply = [b"ECHO ", &buf[..n]].concat();
-            let _ = socket.send_to(&reply, peer);
-        }
-    });
-    port
-}
-
 /// A port that nothing listens on: bind to a free port, then release it.
 fn closed_tcp_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-fn closed_udp_port() -> u16 {
-    UdpSocket::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
@@ -133,6 +111,28 @@ fn tcp_open_port_reports_latency() {
         );
     }
     assert!(text.contains("3/3 probes succeeded"), "{text}");
+}
+
+#[test]
+fn host_colon_port_works_without_dash_p() {
+    let port = tcp_server().to_string();
+    let target = format!("127.0.0.1:{port}");
+    let out = testport(&[&target, "-c", "1", "-w", "1000"]);
+    let text = stdout(&out);
+
+    assert!(out.status.success(), "{text}\nstderr:\n{}", stderr(&out));
+    assert!(
+        text.contains(&format!("Trying 127.0.0.1 port {port}...")),
+        "{text}"
+    );
+    assert!(text.contains("1/1 probes succeeded"), "{text}");
+}
+
+#[test]
+fn port_given_twice_exits_with_code_2() {
+    let out = testport(&["127.0.0.1:80", "-p", "80"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("given twice"), "{}", stderr(&out));
 }
 
 #[test]
@@ -185,67 +185,6 @@ fn telnet_mode_sends_input_and_prints_responses() {
     assert!(text.contains("Connection closed by remote host."), "{text}");
 }
 
-// ---------------------------------------------------------------- UDP
-
-#[test]
-fn udp_echo_reports_latency_and_banner() {
-    let port = udp_echo_server().to_string();
-    let out = testport(&[
-        "-u",
-        "127.0.0.1",
-        "-p",
-        &port,
-        "-b",
-        "-c",
-        "2",
-        "-w",
-        "1000",
-    ]);
-    let text = stdout(&out);
-
-    assert!(out.status.success(), "{text}");
-    assert!(text.contains("2/2 probes succeeded"), "{text}");
-    assert!(text.contains("Banner:\nECHO testport"), "{text}");
-}
-
-#[test]
-fn udp_closed_port_fails_with_unreachable() {
-    let port = closed_udp_port().to_string();
-    let out = testport(&["-u", "127.0.0.1", "-p", &port, "-c", "2", "-w", "1000"]);
-
-    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
-    assert!(
-        stdout(&out).contains("port unreachable"),
-        "{}",
-        stdout(&out)
-    );
-    assert!(stderr(&out).contains("port closed"), "{}", stderr(&out));
-}
-
-#[test]
-fn udp_telnet_mode_sends_each_line_as_datagram() {
-    let port = udp_echo_server().to_string();
-    let out = testport_with_input(
-        &[
-            "-u",
-            "127.0.0.1",
-            "-p",
-            &port,
-            "--telnet",
-            "-c",
-            "1",
-            "-w",
-            "500",
-        ],
-        "one\ntwo\n",
-    );
-    let text = stdout(&out);
-
-    assert!(out.status.success(), "{text}");
-    assert!(text.contains("ECHO one"), "{text}");
-    assert!(text.contains("ECHO two"), "{text}");
-}
-
 // ---------------------------------------------------------------- errors
 
 #[test]
@@ -271,11 +210,7 @@ fn version_shows_author() {
 fn invalid_arguments_exit_with_code_2() {
     // clap's convention: usage errors exit with 2, distinct from our 1
     // ("target unreachable"), so scripts can tell the two apart.
-    let out = testport(&["-t", "-u", "127.0.0.1", "-p", "80"]);
+    let out = testport(&["127.0.0.1", "-p", "0"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(
-        stderr(&out).contains("cannot be used with"),
-        "{}",
-        stderr(&out)
-    );
+    assert!(stderr(&out).contains("invalid value"), "{}", stderr(&out));
 }

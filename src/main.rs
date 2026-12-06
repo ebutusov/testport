@@ -5,17 +5,14 @@
 //!
 //! The program is split into small modules, each with one job:
 //! - `cli`: argument definitions (what the user can ask for)
-//! - `tcp`: connection-oriented testing (handshake timing, banner, session)
-//! - `udp`: connectionless testing (request/reply timing)
+//! - `tcp`: the actual testing (handshake timing, banner, session)
 //!
-//! This file holds `main` plus a few helpers shared by both protocols.
+//! This file holds `main`, host name resolution and a few small helpers.
 
 mod cli;
 mod tcp;
-mod udp;
 
-use clap::Parser;
-use cli::{Args, Protocol};
+use cli::Args;
 use std::error::Error;
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -30,9 +27,9 @@ use std::time::Duration;
 pub type AppResult<T> = Result<T, Box<dyn Error>>;
 
 fn main() -> ExitCode {
-    // `parse()` handles -h/--help and invalid input itself (printing a message
-    // and exiting), so after this line we know the arguments are valid.
-    let args = Args::parse();
+    // `parse_args()` handles -h/--help and invalid input itself (printing a
+    // message and exiting), so after this line we know the arguments are valid.
+    let args = Args::parse_args();
 
     // Keeping the real logic in `run` (which returns a Result) lets us use the
     // `?` operator everywhere and decide the exit code in a single place.
@@ -58,10 +55,7 @@ fn run(args: &Args) -> AppResult<()> {
         println!("Resolved {} to {}", args.host, addr.ip());
     }
 
-    match args.protocol() {
-        Protocol::Tcp => tcp::run(addr, args),
-        Protocol::Udp => udp::run(addr, args),
-    }
+    tcp::run(addr, args)
 }
 
 /// Turns "host.com" + port into a concrete socket address.

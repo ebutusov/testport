@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-`testport` is a Rust CLI for connectivity testing: it connects to a host's port over TCP or UDP and reports reachability, connect time and latency. It can also print the service banner (`-b`) and has an interactive raw session mode (`--telnet`). The only dependency is `clap` (derive API). User-facing documentation is in `README.md`.
+`testport` is a Rust CLI for connectivity testing: it connects to a host's TCP port and reports reachability, connect time and latency. It can also print the service banner (`-b`) and has an interactive raw session mode (`--telnet`). The only dependency is `clap` (derive API). User-facing documentation is in `README.md`.
 
 ## Commands
 
@@ -26,21 +26,20 @@ cargo fmt
 
 ## Architecture
 
-- `main.rs` parses arguments, resolves the host **once, before any timing** (preferring IPv4, because `localhost` often resolves to `::1` first), then dispatches on `cli::Protocol` to `tcp::run` or `udp::run`. Errors bubble up to `main`, which prints `Failed: …` and exits 1. clap exits 2 on bad arguments. Scripts rely on these exit codes.
-- `main.rs` also holds the helpers shared by both protocols: `is_timeout`, `fmt_ms`, `print_summary`. Formatting (`summary`) is kept separate from printing so it can be unit-tested.
+- `cli.rs`: the port comes from `HOST:PORT` or `-p`, exactly one of them. clap can't express that, so `Args::try_parse_args_from` checks it after clap parses, then fills the `#[arg(skip)] port` field and strips the port from `host`. Use `Args::parse_args()`, not clap's `parse()`. Errors are built with `Args::command().error(..)` so they still exit 2. IPv6 with a port needs brackets (`[::1]:80`). Anything with more than one colon is a bare IPv6 host.
+- `main.rs` parses arguments, resolves the host **once, before any timing** (preferring IPv4, because `localhost` often resolves to `::1` first), then calls `tcp::run`. Errors bubble up to `main`, which prints `Failed: …` and exits 1. clap exits 2 on bad arguments. Scripts rely on these exit codes.
+- `main.rs` also holds the small helpers: `is_timeout`, `fmt_ms`, `print_summary`. Formatting (`summary`) is kept separate from printing so it can be unit-tested.
 - **TCP** (`tcp.rs`): one initial connect, then `count` probes, each a fresh `connect_timeout` that is dropped immediately (the handshake time is the latency). The banner and telnet use a separate session connection opened afterwards.
-- **UDP** (`udp.rs`): `connect()` only sets the peer. Each probe sends `PROBE_PAYLOAD` and waits for a reply. The outcomes are `Reply::{Data, NoResponse, PortUnreachable}`. Silence means "open|filtered" and exits 0. Only an ICMP unreachable is a failure.
-- **Telnet mode** (both protocols): `try_clone()` the socket. A reader thread copies the socket to stdout, and the main thread sends stdin lines (`\r\n` for TCP, `\n` for UDP). In TCP mode, the reader calls `process::exit` when the server closes the connection, because a blocking stdin read can't be interrupted. On stdin EOF the program sleeps for `timeout` instead of calling `shutdown(Write)`: example.com drops half-closed connections without replying.
+- **Telnet mode**: `try_clone()` the socket. A reader thread copies the socket to stdout, and the main thread sends stdin lines ending in `\r\n`. The reader calls `process::exit` when the server closes the connection, because a blocking stdin read can't be interrupted. On stdin EOF the program sleeps for `timeout` instead of calling `shutdown(Write)`: example.com drops half-closed connections without replying.
 
 ## Platform behavior that must be preserved
 
 - Read timeouts are reported as `TimedOut` on Windows and `WouldBlock` on Unix, so always use `is_timeout`.
-- ICMP port unreachable on UDP is reported as `ConnectionReset` on Windows and `ConnectionRefused` on Unix (`is_port_unreachable`). It can arrive on either `send` or `recv`.
 - Windows retries a refused TCP connect for about 2 s. That is why the default timeout is 3000 ms. The `tcp_closed_port_fails_with_refused` integration test depends on it.
 - Clear the read timeout (`set_read_timeout(None)`) before starting a telnet reader thread. The banner read sets one.
 
 ## Tests
 
-`tests/cli.rs` runs the real binary (`env!("CARGO_BIN_EXE_testport")`) against in-process TCP/UDP servers bound to port 0, so tests can run in parallel. Closed ports are obtained by binding to a port and then dropping the socket. Telnet tests pipe stdin through `testport_with_input`. Tests must not depend on external hosts. The exception is `no-such-host.invalid`, which relies on the reserved `.invalid` TLD never resolving.
+`tests/cli.rs` runs the real binary (`env!("CARGO_BIN_EXE_testport")`) against in-process TCP servers bound to port 0, so tests can run in parallel. Closed ports are obtained by binding to a port and then dropping the socket. Telnet tests pipe stdin through `testport_with_input`. Tests must not depend on external hosts. The exception is `no-such-host.invalid`, which relies on the reserved `.invalid` TLD never resolving.
 
 The original spec (`specs.md`) is gitignored and may not be present.

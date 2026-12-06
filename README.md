@@ -1,8 +1,10 @@
 # testport
 
+[![CI](https://github.com/ebutusov/testport/actions/workflows/ci.yml/badge.svg)](https://github.com/ebutusov/testport/actions/workflows/ci.yml)
+
 A small command-line tool for testing network connectivity, written in Rust.
 
-`testport` connects to a port on a host over TCP or UDP and tells you whether
+`testport` connects to a TCP port on a host and tells you whether
 the port is reachable, how long the connection took, and what the round-trip
 latency is. It can also print the service's greeting banner, and it has a
 telnet-like mode for typing to the remote service and reading its replies.
@@ -34,15 +36,13 @@ shorter such as `tp`.
 ## Usage
 
 ```
-testport [OPTIONS] --port <PORT> <HOST>
+testport [OPTIONS] <HOST[:PORT]>
 ```
 
 | Option | Description |
 | --- | --- |
-| `<HOST>` | Host name or IP address to test |
-| `-p, --port <PORT>` | Port to connect to (1–65535) |
-| `-t, --tcp` | Use TCP (the default) |
-| `-u, --udp` | Use UDP (cannot be combined with `-t`) |
+| `<HOST[:PORT]>` | Host name or IP address to test, optionally with the port (`example.com:443`) |
+| `-p, --port <PORT>` | Port to connect to (1–65535), if it is not given in `HOST:PORT` |
 | `-b, --banner` | Print the banner (first data) sent by the service |
 | `--telnet` | Stay connected and send what you type to the remote host |
 | `-c, --count <N>` | Number of latency probes (default 4) |
@@ -55,8 +55,13 @@ testport [OPTIONS] --port <PORT> <HOST>
 Check that a web server is reachable:
 
 ```sh
-testport example.com -p 443
+testport example.com:443
+testport example.com -p 443     # the same
 ```
+
+Write an IPv6 address with a port in brackets: `testport [::1]:8080`. A bare
+IPv6 address such as `::1` is never split at a colon, so give its port with
+`-p`.
 
 Read an SSH or mail server's greeting:
 
@@ -80,30 +85,17 @@ Send a request from a script by piping it in:
 printf 'HEAD / HTTP/1.0\nHost: example.com\n\n' | testport example.com -p 80 --telnet
 ```
 
-Test a UDP service with more probes and a shorter timeout:
+Run more probes with a shorter timeout:
 
 ```sh
-testport -u 192.168.1.1 -p 53 -c 10 -w 500
+testport 192.168.1.1 -p 22 -c 10 -w 500
 ```
 
 ## How it works
 
-**TCP.** Each latency probe opens a new connection and closes it again. The
+**Latency.** Each latency probe opens a new connection and closes it again. The
 time it takes to connect is one network round trip (the TCP handshake), so the
 measurement works on any open port, whatever service is listening.
-
-**UDP.** UDP has no connection step, so `testport` sends a small packet
-(`testport\r\n`) and waits for a reply. There are three possible results:
-
-| Result | Meaning |
-| --- | --- |
-| A reply arrives | The port is open; the round trip is the latency |
-| No reply within the timeout | Open or filtered: the service may have ignored the packet, or a firewall dropped it. UDP gives no way to tell which |
-| "Port unreachable" from the host | The port is closed |
-
-Many UDP services (DNS, NTP and so on) only answer requests in their own
-format, so they will show as "open or filtered". Use `--telnet` to send them
-your own data.
 
 **Banner.** Some services (SSH, SMTP, FTP) send a greeting as soon as you
 connect; `-b` prints it. Others, such as HTTP, wait for the client to speak
@@ -111,16 +103,15 @@ first, so no banner is shown for them.
 
 **Telnet mode.** This is a plain text session, like `telnet host port` is
 typically used for testing: it does not perform the telnet protocol's option
-negotiation. Over TCP, each line is sent with a `\r\n` ending, which most text
-protocols expect. Over UDP, each line is sent as one packet ending in `\n`.
-When input ends, `testport` waits up to the timeout for any final reply, then
+negotiation. Each line is sent with a `\r\n` ending, which most text protocols
+expect. When input ends, `testport` waits up to the timeout for any final reply, then
 exits.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Success (for UDP, also "open or filtered") |
+| 0 | Success |
 | 1 | The target could not be reached (closed, timed out, or unknown host) |
 | 2 | Invalid command-line arguments |
 
@@ -153,7 +144,6 @@ the way. It is a good starting point if you are learning either.
 | `src/main.rs` | Entry point, host name lookup, shared helpers |
 | `src/cli.rs` | Command-line options |
 | `src/tcp.rs` | TCP probes, banner and telnet mode |
-| `src/udp.rs` | UDP probes and telnet mode |
 | `tests/cli.rs` | Integration tests that run the real binary |
 
 ## License
