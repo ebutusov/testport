@@ -7,17 +7,15 @@
 //! - `cli`: argument definitions (what the user can ask for)
 //! - `tcp`: the actual testing (handshake timing, banner, session)
 //!
-//! This file holds `main`, host name resolution and a few small helpers.
+//! This file holds `main` and host name resolution.
 
 mod cli;
 mod tcp;
 
 use cli::Args;
 use std::error::Error;
-use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::process::ExitCode;
-use std::time::Duration;
 
 /// A convenient alias: "either success, or any kind of error".
 ///
@@ -79,86 +77,12 @@ fn resolve(host: &str, port: u16) -> AppResult<SocketAddr> {
         .ok_or_else(|| format!("no addresses found for '{host}'").into())
 }
 
-/// Did this I/O error happen because a read timeout expired?
-///
-/// Portability trap: when a socket read timeout expires, Windows reports
-/// `ErrorKind::TimedOut`, while Linux/macOS report `ErrorKind::WouldBlock`.
-/// Checking only one of them makes the program break on the other platform.
-pub fn is_timeout(e: &io::Error) -> bool {
-    matches!(
-        e.kind(),
-        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-    )
-}
-
-/// Formats a duration as milliseconds with one decimal, e.g. "10.3ms".
-pub fn fmt_ms(d: Duration) -> String {
-    format!("{:.1}ms", d.as_secs_f64() * 1000.0)
-}
-
-/// Prints the final line with average / min / max latency.
-pub fn print_summary(samples: &[Duration], attempts: u32) {
-    println!("{}", summary(samples, attempts));
-}
-
-/// Builds the summary line.
-///
-/// Keeping the *formatting* separate from the *printing* is a small habit that
-/// pays off: a function returning a `String` is trivial to unit-test, while
-/// testing what was written to stdout is awkward.
-fn summary(samples: &[Duration], attempts: u32) -> String {
-    // Pattern matching on `min()`/`max()` avoids `unwrap()`: an empty slice
-    // gives `None`, and we simply have nothing to summarize.
-    let (Some(min), Some(max)) = (samples.iter().min(), samples.iter().max()) else {
-        return format!("Done, no successful probes out of {attempts}.");
-    };
-    let total: Duration = samples.iter().sum();
-    let avg = total / samples.len() as u32;
-    format!(
-        "Done, avg latency is {} (min {}, max {}, {}/{} probes succeeded)",
-        fmt_ms(avg),
-        fmt_ms(*min),
-        fmt_ms(*max),
-        samples.len(),
-        attempts
-    )
-}
-
 // Unit tests live in the same file as the code they test, in a module that is
 // compiled only for `cargo test` (`#[cfg(test)]`). Being a child module, it
-// can access private items such as `resolve` and `summary` via `super::`.
+// can access private items such as `resolve` via `super::`.
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn fmt_ms_uses_one_decimal() {
-        assert_eq!(fmt_ms(Duration::from_micros(10_250)), "10.2ms");
-        assert_eq!(fmt_ms(Duration::ZERO), "0.0ms");
-        assert_eq!(fmt_ms(Duration::from_secs(2)), "2000.0ms");
-    }
-
-    #[test]
-    fn summary_reports_avg_min_max() {
-        let samples = [10, 20, 30].map(Duration::from_millis);
-        assert_eq!(
-            summary(&samples, 4),
-            "Done, avg latency is 20.0ms (min 10.0ms, max 30.0ms, 3/4 probes succeeded)"
-        );
-    }
-
-    #[test]
-    fn summary_handles_no_samples() {
-        assert_eq!(summary(&[], 4), "Done, no successful probes out of 4.");
-    }
-
-    #[test]
-    fn timeout_detection_covers_both_platform_variants() {
-        use io::ErrorKind::*;
-        assert!(is_timeout(&io::Error::from(TimedOut))); // Windows
-        assert!(is_timeout(&io::Error::from(WouldBlock))); // Linux/macOS
-        assert!(!is_timeout(&io::Error::from(ConnectionRefused)));
-    }
 
     #[test]
     fn resolve_accepts_literal_ips() {

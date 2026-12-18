@@ -141,7 +141,7 @@ the way. It is a good starting point if you are learning either.
 
 | File | Contents |
 | --- | --- |
-| `src/main.rs` | Entry point, host name lookup, shared helpers |
+| `src/main.rs` | Entry point, host name lookup |
 | `src/cli.rs` | Command-line options |
 | `src/tcp.rs` | TCP probes, banner and telnet mode |
 | `tests/cli.rs` | Integration tests that run the real binary |
